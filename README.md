@@ -75,7 +75,7 @@ Snap your clothes into pixel-art sprites. Sign in with Google for your own close
    | `VITE_FIREBASE_APP_ID` | appId |
    | `VITE_FIREBASE_MESSAGING_SENDER_ID` | messagingSenderId |
    | `GEMINI_API_KEY` | 第 2 步拿到的金鑰（**不要**加 `VITE_` 前綴，它只在後端用） |
-   | `GEMINI_MODEL` | （選填）指定模型，例如 `gemini-3.5-flash-lite` |
+   | `GEMINI_MODEL` | （選填）指定模型；不填會先用有免費額度的 `gemini-3.1-flash-lite` |
 
 4. 按 **Deploy**。完成後會拿到網址，例如 `https://pixel-closet.vercel.app`。
 5. 回到 Firebase → **Authentication** →「設定」→「授權網域」→ 新增你的 Vercel 網域（例如 `pixel-closet.vercel.app`）。
@@ -102,7 +102,8 @@ npm test                     # 單元測試
 ## 免費額度提醒
 
 - **Firebase Spark（免費）**：Firestore 每天 5 萬次讀取、2 萬次寫入、1 GiB 儲存，個人和朋友使用綽綽有餘。
-- **Gemini API**：免費額度依模型而定、會變動，請以 [Google 官方說明](https://ai.google.dev/gemini-api/docs/pricing) 為準。用完時網站會提示改成自己選類型。
+- **Gemini API**：預設用 `gemini-3.1-flash-lite`，在免費方案內不收費，但有每分鐘／每天的次數上限，用完時網站會提示改成自己選類型。免費方案送出的內容（衣服照片）可能會被 Google 拿去改善產品，介意的話可以不設定金鑰。額度會變動，請以 [Google 官方說明](https://ai.google.dev/gemini-api/docs/pricing) 為準。
+- 三個服務的免費方案都**不用綁信用卡**；超過額度時是暫停服務，不會自動扣款。
 - **Vercel Hobby（免費）**：個人非商業使用。
 
 ## 授權

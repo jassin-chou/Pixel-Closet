@@ -11,7 +11,8 @@ const JWKS = createRemoteJWKSet(
 const MAX_B64 = 3_000_000; // about 2.2 MB of image
 const MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 // Tried in order; set GEMINI_MODEL in Vercel to pin one.
-const FALLBACK_MODELS = ['gemini-3.5-flash-lite', 'gemini-flash-lite-latest', 'gemini-flash-latest'];
+// gemini-3.1-flash-lite is on the Gemini API free tier, so it goes first.
+const FALLBACK_MODELS = ['gemini-3.1-flash-lite', 'gemini-flash-lite-latest', 'gemini-3.5-flash-lite'];
 
 async function verifyUser(req) {
   const projectId = process.env.FIREBASE_PROJECT_ID || process.env.VITE_FIREBASE_PROJECT_ID;
