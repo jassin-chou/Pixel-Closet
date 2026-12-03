@@ -108,6 +108,29 @@ function pixelize(img,o){
  if(x1<0)return f.toDataURL('image/png');const o2=cv(x1-x0+3,y1-y0+3);o2.getContext('2d').drawImage(f,x0,y0,x1-x0+1,y1-y0+1,1,1,x1-x0+1,y1-y0+1);return o2.toDataURL('image/png');
 }
 
+/* ---------- import ready-made pixel art: keep its pixels, remove a white/plain background ---------- */
+function pixSource(img,max=256){const W=dimW(img),H=dimH(img),s=Math.min(1,max/Math.max(W,H)),c=cv(Math.max(1,Math.round(W*s)),Math.max(1,Math.round(H*s))),x=c.getContext('2d');x.imageSmoothingEnabled=false;x.drawImage(img,0,0,c.width,c.height);return c;}
+function importSprite(img,o){
+ const W0=dimW(img),H0=dimH(img),s=Math.min(1,o.grid/Math.max(W0,H0)),W=Math.max(1,Math.round(W0*s)),H=Math.max(1,Math.round(H0*s));
+ const c=cv(W,H),x=c.getContext('2d',{willReadFrequently:true});x.imageSmoothingEnabled=false;x.drawImage(img,0,0,W,H);
+ const id=x.getImageData(0,0,W,H),p=id.data,n=W*H,keep=new Uint8Array(n).fill(1);
+ const lim=255-(10+o.tol*1.6),spread=12+o.tol*.6;
+ const isBg=i=>{const a=p[i*4+3];if(a<128)return true;const r=p[i*4],g=p[i*4+1],b=p[i*4+2],mn=Math.min(r,g,b),mx=Math.max(r,g,b);return mn>=lim&&mx-mn<=spread;};
+ if(o.tol>0){const seen=new Uint8Array(n),st=[];const push=i=>{if(!seen[i]&&isBg(i)){seen[i]=1;st.push(i);}};
+  for(let xx=0;xx<W;xx++){push(xx);push((H-1)*W+xx);}for(let y=0;y<H;y++){push(y*W);push(y*W+W-1);}
+  while(st.length){const i=st.pop();keep[i]=0;const xx=i%W,y=(i/W)|0;if(xx>0)push(i-1);if(xx<W-1)push(i+1);if(y>0)push(i-W);if(y<H-1)push(i+W);}}
+ for(let i=0;i<n;i++)if(p[i*4+3]<128)keep[i]=0;
+ if(o.fill!==false&&o.tol>0){// seal small gaps in the outline, then give back white areas enclosed by the garment (white shirts, socks)
+  const r=Math.max(1,Math.round(Math.max(W,H)/64)),grow=(m,v)=>{let a=m;for(let k=0;k<r;k++){const b=new Uint8Array(n);for(let y=0;y<H;y++)for(let xx=0;xx<W;xx++){const i=y*W+xx;let q=a[i];if(q!==v){if((xx>0&&a[i-1]===v)||(xx<W-1&&a[i+1]===v)||(y>0&&a[i-W]===v)||(y<H-1&&a[i+W]===v))q=v;}b[i]=q;}a=b;}return a;};
+  const closed=grow(grow(keep,1),0),out=new Uint8Array(n),st=[];const push=i=>{if(!out[i]&&!closed[i]){out[i]=1;st.push(i);}};
+  for(let xx=0;xx<W;xx++){push(xx);push((H-1)*W+xx);}for(let y=0;y<H;y++){push(y*W);push(y*W+W-1);}
+  while(st.length){const i=st.pop();const xx=i%W,y=(i/W)|0;if(xx>0)push(i-1);if(xx<W-1)push(i+1);if(y>0)push(i-W);if(y<H-1)push(i+W);}
+  for(let i=0;i<n;i++)if(!keep[i]&&!out[i]&&p[i*4+3]>=128){keep[i]=1;}}
+ const lab=new Int32Array(n).fill(-1);for(let i=0;i<n;i++){if(!keep[i]||lab[i]>=0)continue;const st=[i],comp=[];lab[i]=i;while(st.length){const j=st.pop();comp.push(j);const xx=j%W,y=(j/W)|0;for(const t of [xx>0?j-1:-1,xx<W-1?j+1:-1,y>0?j-W:-1,y<H-1?j+W:-1])if(t>=0&&keep[t]&&lab[t]<0){lab[t]=i;st.push(t);}}if(comp.length<Math.max(4,n*.002))comp.forEach(j=>{keep[j]=0;});}
+ let x0=W,y0=H,x1=-1,y1=-1;for(let y=0;y<H;y++)for(let xx=0;xx<W;xx++){const i=y*W+xx;p[i*4+3]=keep[i]?255:0;if(keep[i]){if(xx<x0)x0=xx;if(xx>x1)x1=xx;if(y<y0)y0=y;if(y>y1)y1=y;}}
+ x.putImageData(id,0,0);if(x1<0)return c.toDataURL('image/png');
+ const o2=cv(x1-x0+3,y1-y0+3);o2.getContext('2d').drawImage(c,x0,y0,x1-x0+1,y1-y0+1,1,1,x1-x0+1,y1-y0+1);return o2.toDataURL('image/png');}
+
 /* ---------- AI (Gemini via our Vercel API): name + category + where the item is ---------- */
 function aiMsg(e){const c=e&&e.code;
  if(c==='ai_off'){ai=false;return 'AI 辨識還沒設定好（缺少 Gemini 金鑰），請自己選類型和取名';}
@@ -122,6 +145,7 @@ async function postAI(path,payload,signal){
  if(r.status===503)throw {code:path==='/api/render'?'render_off':'ai_off'};if(r.status===401)throw {code:'not_signed_in'};if(r.status===429)throw {code:'rate_limited'};if(r.status===422)throw {code:'refused'};if(!r.ok)throw {code:'upstream_error'};
  return await r.json();}
 async function detectAI(blob,cat,signal){const j=await postAI('/api/detect',{image:await blobB64(blob),mime:blob.type||'image/jpeg',cat:cat||null},signal);return Array.isArray(j.items)?j.items:[];}
+async function classifyAI(blob,cat,signal){return postAI('/api/classify',{image:await blobB64(blob),mime:blob.type||'image/jpeg',cat:cat||null},signal);}
 async function renderAI(src,cat,name,signal){const blob=await aiBlob(src,512);return postAI('/api/render',{image:await blobB64(blob),cat,name},signal);}
 
 /* ---------- closet ---------- */
@@ -223,23 +247,25 @@ function openAdd(){
  A={mode:ai?'auto':'manual',cat:'tee',pend:[],warned:false};
  showSheet(`<div class="sh-h"><h2>新增衣服</h2><button class="x" data-close aria-label="關閉">×</button></div>
  <div class="modes"><button class="mode" data-mode="auto"${ai?'':' disabled'}><b>拍照自動辨識</b><span>AI 找出照片裡的每一件衣服和配件，逐件重畫成像素素材</span></button>
- <button class="mode" data-mode="manual"><b>我自己選類型</b><span>先選好是哪種衣物，AI 只找那一件</span></button></div>
+ <button class="mode" data-mode="manual"><b>我自己選類型</b><span>先選好是哪種衣物，AI 只找那一件</span></button>
+ <button class="mode" data-mode="import"><b>匯入像素素材</b><span>已經是像素風的圖：自動去掉白底，保留原本的像素${ai?'，AI 幫忙分類取名':''}</span></button></div>
  ${ai?'':'<p class="note banner">AI 現在不能用。照片一樣會直接轉成像素圖，類型和名字自己填。</p>'}
  <div id="catPick" class="chips wrap" hidden></div>
- <label class="drop" id="drop"><input id="file" type="file" accept="image/*" multiple aria-label="選擇衣服照片"><b>拍照或選照片</b><span>穿在身上、掛著、平放都可以；一張照片裡有好幾件也會分開找出來</span></label>
+ <label class="drop" id="drop"><input id="file" type="file" accept="image/*" multiple aria-label="選擇衣服照片"><b id="dropT">拍照或選照片</b><span id="dropS">穿在身上、掛著、平放都可以；一張照片裡有好幾件也會分開找出來</span></label>
  <div id="pend" class="pend"></div>
  <div class="sh-f"><span id="addMsg" class="note"></span><button class="btn" data-close>完成</button><button class="btn pri" id="saveAll" disabled>全部存入衣櫥</button></div>`);
  updModes();}
-function updModes(){document.querySelectorAll('.mode').forEach(b=>b.classList.toggle('on',b.dataset.mode===A.mode));const cp=$('#catPick');cp.hidden=A.mode!=='manual';
+function updModes(){document.querySelectorAll('.mode').forEach(b=>b.classList.toggle('on',b.dataset.mode===A.mode));const imp=A.mode==='import';$('#dropT').textContent=imp?'選擇像素素材圖片':'拍照或選照片';$('#dropS').textContent=imp?'PNG 或 JPG 都可以，白底或純色底會自動去掉；可以一次選很多張':'穿在身上、掛著、平放都可以；一張照片裡有好幾件也會分開找出來';const cp=$('#catPick');cp.hidden=A.mode!=='manual';
  cp.innerHTML=A.mode==='manual'?CATS.map(c=>`<button class="chip${A.cat===c[0]?' on':''}" data-c="${c[0]}">${c[1]}</button>`).join(''):'';}
 const sliders=(o,pre)=>`<label class="sl">像素大小<input type="range" min="40" max="128" step="8" value="${o.grid}" data-${pre}="grid"><span>${o.grid}</span></label><label class="sl">去背強度<input type="range" min="0" max="60" step="2" value="${o.tol}" data-${pre}="tol"><span>${o.tol}</span></label><label class="sl">顏色數量<input type="range" min="6" max="32" step="1" value="${o.colors}" data-${pre}="colors"><span>${o.colors}</span></label>`;
 const curO=p=>p.mode==='gen'?p.og:p.o;
+const impSliders=(o,pre)=>`<label class="sl">像素大小<input type="range" min="32" max="256" step="8" value="${o.grid}" data-${pre}="grid"><span>${o.grid}</span></label><label class="sl">去背強度<input type="range" min="0" max="60" step="2" value="${o.tol}" data-${pre}="tol"><span>${o.tol}</span></label><label class="sl"><input type="checkbox" data-${pre}f="fill"${o.fill!==false?' checked':''}>保留衣服裡面的白色（白襯衫、白襪）<span></span></label>`;
 function rowHTML(p){return `<div class="prow" id="r${p.pid}"><div class="pimg"><img src="${p.thumb}" alt="照片裡的這一件"><span>照片</span></div>
  <div class="pwell"><div class="spin"></div><img class="px" alt="像素素材預覽" hidden></div>
- <div class="pf"><div class="seg"><button data-m="gen" disabled>AI 重畫</button><button data-m="pix">直接像素化</button></div>
+ <div class="pf">${p.kind==='import'?'':'<div class="seg"><button data-m="gen" disabled>AI 重畫</button><button data-m="pix">直接像素化</button></div>'}
  <input class="in-f" data-k="name" maxlength="24" placeholder="幫它取個名字" aria-label="名稱">
  <select class="in-f" data-k="cat" aria-label="類型">${catOpts(p.cat)}</select>
- <details class="tune"><summary>微調像素圖</summary><div class="sls">${sliders(curO(p),'po')}</div></details>
+ <details class="tune"><summary>微調像素圖</summary><div class="sls">${p.kind==='import'?impSliders(p.o,'po'):sliders(curO(p),'po')}</div></details>
  <p class="st"></p><button class="btn sm pri" data-save disabled>存入衣櫥</button></div></div>`;}
 function upd(p){const r=document.getElementById('r'+p.pid);if(!r)return;const im=r.querySelector('.pwell img');
  if(p.pix){im.src=p.pix;im.hidden=false;}r.querySelector('.spin').hidden=!!p.pix&&!p.busy;
@@ -248,8 +274,8 @@ function upd(p){const r=document.getElementById('r'+p.pid);if(!r)return;const im
  r.querySelector('.st').textContent=p.st||'';
  const b=r.querySelector('[data-save]');b.disabled=!p.pix||p.busy||p.saved;b.textContent=p.saved?'已存入 ✓':p.busy?'AI 畫圖中…':'存入衣櫥';
  const sa=$('#saveAll');if(sa&&A)sa.disabled=!A.pend.some(q=>q.pix&&!q.busy&&!q.saved);}
-function paintSliders(p){const r=document.getElementById('r'+p.pid);if(r)r.querySelector('.sls').innerHTML=sliders(curO(p),'po');}
-function repix(p){const src=p.mode==='gen'?p.gen:p.src;if(!src)return;p.pix=pixelize(src,curO(p));upd(p);}
+function paintSliders(p){const r=document.getElementById('r'+p.pid);if(r)r.querySelector('.sls').innerHTML=p.kind==='import'?impSliders(p.o,'po'):sliders(curO(p),'po');}
+function repix(p){if(p.kind==='import'){p.pix=importSprite(p.src,p.o);upd(p);return;}const src=p.mode==='gen'?p.gen:p.src;if(!src)return;p.pix=pixelize(src,curO(p));upd(p);}
 function jobRow(id,msg){$('#pend').insertAdjacentHTML('beforeend',`<div class="prow job" id="${id}"><div class="spin"></div><p class="st">${esc(msg)}</p></div>`);}
 function addFiles(files){
  const fs=[...files].filter(f=>/^image\//.test(f.type)||/\.(heic|heif|jpe?g|png|webp)$/i.test(f.name));if(!fs.length)return toast('請選擇照片檔');
@@ -260,6 +286,12 @@ function cropOf(img,box){const W=dimW(img),H=dimH(img);let x=0,y=0,w=W,h=H;
  const s=Math.min(1,1024/Math.max(w,h)),c=cv(Math.max(1,Math.round(w*s)),Math.max(1,Math.round(h*s)));const g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);g.drawImage(img,x,y,w,h,0,0,c.width,c.height);return c;}
 async function ingest(f,jid){if(!A)return;const job=()=>document.getElementById(jid);const say=t=>{const j=job();if(j)j.querySelector('.st').textContent=t;};
  const url=URL.createObjectURL(f);let img;try{img=await loadImg(url);}catch(e){say('這張照片讀不到，換一張試試（iPhone 可改用 JPG）');job()?.querySelector('.spin')?.remove();URL.revokeObjectURL(url);return;}
+ if(A.mode==='import'){job()?.remove();URL.revokeObjectURL(url);const src=pixSource(img);
+  const p={pid:newId(),kind:'import',src,thumb:src.toDataURL('image/png'),name:(f.name||'').replace(/\.[^.]+$/,'').replace(/[<>]/g,'').slice(0,24),cat:'tee',locked:false,nameEdited:false,mode:'pix',o:{grid:128,tol:24},st:'',ctl:new AbortController()};
+  A.pend.push(p);$('#pend').insertAdjacentHTML('beforeend',rowHTML(p));$('#r'+p.pid+' .pimg span').textContent='原圖';repix(p);
+  if(ai){p.busy=true;p.st='AI 正在判斷類型和名字…';upd(p);const k=aiN++%2;aiChains[k]=aiChains[k].then(()=>runClassify(p,img));}
+  else{p.st='已去背，可以拉滑桿微調；類型和名字自己選';upd(p);}
+  return;}
  let dets=[],note='';const lockCat=A.mode==='manual'?A.cat:null;
  if(ai){say('AI 正在找照片裡的衣服…');try{const blob=await aiBlob(img);dets=await detectAI(blob,lockCat);if(!dets.length)note='AI 在這張照片裡沒找到衣服，先整張轉成像素圖';}catch(e){if(e&&e.code==='cancelled')return;note=aiMsg(e);}}
  if(!A){URL.revokeObjectURL(url);return;}
@@ -271,6 +303,10 @@ async function ingest(f,jid){if(!A)return;const job=()=>document.getElementById(
   if(ai&&canRender){p.busy=true;p.st='AI 正在把它重畫成完整的像素素材…（約 10–30 秒）';upd(p);const k=aiN++%2;aiChains[k]=aiChains[k].then(()=>runRender(p));}
   else{if(!p.st)p.st=d.box?`AI 判斷：${catName(p.cat)}，可以直接存，或拉滑桿微調`:'已轉成像素圖，可以拉滑桿微調';upd(p);}}
  if(dets.length>1)toast(`這張照片找到 ${dets.length} 件`);}
+async function runClassify(p,img){if(p.dead)return;
+ try{const r=await classifyAI(await aiBlob(img),null,p.ctl.signal);if(p.dead)return;if(r&&r.cat&&r.cat!=='none'){p.cat=r.cat;if(r.name){p.name=r.name;}p.st=`AI 判斷：${catName(p.cat)}，不對可以直接改`;}else p.st='已去背；AI 看不出是什麼，類型和名字自己選';}
+ catch(e){if(e&&e.code==='cancelled')return;p.st='已去背；'+aiMsg(e);}
+ p.busy=false;upd(p);}
 async function runRender(p){if(p.dead)return;if(!canRender||!ai){p.busy=false;upd(p);return;}
  try{const r=await renderAI(p.src,p.cat,p.name,p.ctl.signal);const g=await loadImg(`data:${r.mime};base64,${r.image}`);
   if(p.dead)return;p.gen=g;p.mode='gen';paintSliders(p);repix(p);p.st='AI 重畫完成；覺得不像可以切到「直接像素化」比較';}
@@ -281,14 +317,14 @@ async function runRender(p){if(p.dead)return;if(!canRender||!ai){p.busy=false;up
   else p.st='AI 重畫這次沒成功，先用直接像素化';}
  p.busy=false;upd(p);}
 function savePend(p){if(!p||!p.pix||p.saved||p.busy)return;
- const it={id:p.pid,name:(p.name||'').trim().slice(0,24)||('我的'+catName(p.cat)),cat:p.cat,pix:p.pix,o:Object.assign({},curO(p)),box:null,ai:p.mode==='gen',created:Date.now()};
- putPhoto(p.pid,photoData(p.mode==='gen'?p.gen:p.src));putItem(it);p.saved=true;upd(p);toast(`「${it.name}」收進衣櫥了`);}
+ const it={id:p.pid,name:(p.name||'').trim().slice(0,24)||('我的'+catName(p.cat)),cat:p.cat,pix:p.pix,o:Object.assign({},curO(p)),box:null,ai:p.mode==='gen',kind:p.kind||'photo',created:Date.now()};
+ putPhoto(p.pid,p.kind==='import'?p.src.toDataURL('image/png'):photoData(p.mode==='gen'?p.gen:p.src));putItem(it);p.saved=true;upd(p);toast(`「${it.name}」收進衣櫥了`);}
 const pp=el=>{const r=el.closest('.prow');return A&&r?A.pend.find(p=>'r'+p.pid===r.id):null;};
 
 /* ---------- item detail ---------- */
 function detItem(){return D?(D.demo?DEMO:items).get(D.id):null;}
 function openDetail(id){
- const demo=isDemo(),it=SRC().get(id);if(!it)return;D={id,demo,confirm:false,o:Object.assign({grid:72,tol:26,colors:14},it.o||{}),img:null};
+ const demo=isDemo(),it=SRC().get(id);if(!it)return;D={id,demo,confirm:false,o:Object.assign(it.kind==='import'?{grid:128,tol:24}:{grid:72,tol:26,colors:14},it.o||{}),img:null};
  const s=wearStats(MON())[id];
  showSheet(`<div class="sh-h"><h2 id="dTitle">${esc(it.name)}</h2><button class="x" data-close aria-label="關閉">×</button></div>
  <div class="det"><div><div class="dsq"><img class="px" id="dImg" src="${esc(artSrc(it))}" alt="${esc(it.name)}"></div><div id="dTune"></div></div>
@@ -298,8 +334,8 @@ function openDetail(id){
  <p class="note" id="dMsg">${demo?'這是預覽中的素材，收進衣櫥後就能改名、換類型。':''}</p>
  <div class="row">${!demo&&it.pix?'<button class="btn sm" id="dRetune">調整像素圖</button>':''}${demo?'':'<button class="btn sm danger" id="dDel">刪除</button>'}</div></div></div>`);}
 async function retune(){const m=$('#dMsg');m.textContent='讀取原圖中…';const ph=await getPhoto(D.id);if(!D)return;if(!ph){m.textContent='找不到這件的原圖';return;}
- D.img=await loadImg(ph);m.textContent='拉滑桿調整，滿意再按儲存';$('#dTune').innerHTML=`<div class="pf" style="margin-top:10px">${sliders(D.o,'do')}<button class="btn sm pri" id="dTuneSave">儲存這個像素圖</button></div>`;dRedo();}
-function dRedo(){if(!D||!D.img)return;const it=detItem();D.pix=pixelize(D.img,Object.assign({},D.o,{crop:it.box||null}));$('#dImg').src=D.pix;}
+ D.img=await loadImg(ph);m.textContent='拉滑桿調整，滿意再按儲存';$('#dTune').innerHTML=`<div class="pf" style="margin-top:10px">${detItem().kind==='import'?impSliders(D.o,'do'):sliders(D.o,'do')}<button class="btn sm pri" id="dTuneSave">儲存這個像素圖</button></div>`;dRedo();}
+function dRedo(){if(!D||!D.img)return;const it=detItem();D.pix=it.kind==='import'?importSprite(D.img,D.o):pixelize(D.img,Object.assign({},D.o,{crop:it.box||null}));$('#dImg').src=D.pix;}
 function delDet(){const b=$('#dDel');if(!D.confirm){D.confirm=true;b.textContent='確定刪除？再按一次';return;}const nm=detItem().name;delItem(D.id);closeSheet(true);toast(`已把「${nm}」移出衣櫥`);}
 
 /* ---------- events ---------- */
@@ -350,6 +386,8 @@ document.addEventListener('input',e=>{const t=e.target;
   else if(D){D.o[t.dataset.do]=+t.value;slT=setTimeout(dRedo,120);}}});
 document.addEventListener('change',e=>{const t=e.target;
  if(t.id==='file'){addFiles(t.files);t.value='';return;}
+ if(t.dataset&&t.dataset.pof){const p=pp(t);if(p){p.o.fill=t.checked;repix(p);}return;}
+ if(t.dataset&&t.dataset.dof&&D){D.o.fill=t.checked;dRedo();return;}
  if(t.dataset&&t.dataset.k==='cat'){const p=pp(t);if(p){p.cat=t.value;p.locked=true;}return;}
  if(D&&!D.demo&&(t.id==='dName'||t.id==='dCat')){const it=detItem();if(!it)return;
   if(t.id==='dName'){const nm=t.value.trim().slice(0,24);if(!nm||nm===it.name){t.value=it.name;return;}putItem(Object.assign({},it,{name:nm}));$('#dTitle').textContent=nm;$('#dMsg').textContent='已改名';}
