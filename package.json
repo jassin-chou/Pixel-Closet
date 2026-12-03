@@ -1,0 +1,22 @@
+{
+  "name": "pixel-closet",
+  "private": true,
+  "version": "1.0.0",
+  "description": "我的像素衣櫥：拍下衣服變成像素素材，每天記錄穿搭。Firebase Google 登入，每個帳號有自己的衣櫥。",
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "firebase": "^12.18.0",
+    "jose": "^6.1.0"
+  },
+  "devDependencies": {
+    "vite": "^8.0.0",
+    "vitest": "^5.0.0"
+  }
+}
