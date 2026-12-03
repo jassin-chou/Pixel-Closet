@@ -1,7 +1,8 @@
 # 我的像素衣櫥 Pixel Closet
 
-拍下衣服 → 自動變成像素風素材 → 收進自己的衣櫥 → 每天在日曆記錄穿搭。
-每個 Google 帳號登入後都有自己獨立的衣櫥，資料存在 Firebase，換手機、換電腦登入都看得到。
+拍下衣服，自動變成像素素材收進衣櫥。用 Google 登入，每個人都有自己的衣櫥和穿搭日曆，AI 會幫衣服分類、取名。
+
+Snap your clothes into pixel-art sprites. Sign in with Google for your own closet and outfit calendar, and AI sorts and names each item for you.
 
 <p align="center"><img src="public/logo.svg" width="128" alt="Pixel Closet logo"></p>
 
