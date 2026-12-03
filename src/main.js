@@ -362,7 +362,7 @@ addEventListener('hashchange',()=>{view=location.hash==='#calendar'?'calendar':'
 /* ---------- boot: sign in with Google, then open this user's own closet ---------- */
 function showApp(on){$('#login').hidden=on;$('#app').hidden=!on;}
 async function doLogin(){const b=$('[data-login]'),m=$('#loginMsg');b.disabled=true;m.textContent='';
- try{await login();}catch(e){m.textContent=e&&e.code==='auth/unauthorized-domain'?'這個網址還沒加進 Firebase 的授權網域，請到 Firebase 主控台設定。':'登入沒有成功，請再試一次。';}
+ try{await login();}catch(e){const c=(e&&e.code)||'unknown';const M={'auth/unauthorized-domain':`這個網址（${location.hostname}）還沒加進 Firebase 的授權網域：Firebase 主控台 → Authentication → 設定 → 授權網域 → 新增網域。`,'auth/operation-not-allowed':'Firebase 還沒開啟 Google 登入：Authentication → 登入方式 → 啟用 Google。','auth/invalid-api-key':'Firebase 的 API 金鑰不對：檢查 Vercel 的 VITE_FIREBASE_API_KEY，改完要重新部署。','auth/api-key-not-valid.-please-pass-a-valid-api-key.':'Firebase 的 API 金鑰不對：檢查 Vercel 的 VITE_FIREBASE_API_KEY，改完要重新部署。','auth/configuration-not-found':'Firebase 專案還沒啟用 Authentication，或 VITE_FIREBASE_PROJECT_ID / AUTH_DOMAIN 填錯。','auth/network-request-failed':'網路連不到 Google，請檢查網路後再試。','auth/internal-error':'Google 登入發生內部錯誤，通常是 Firebase 設定值填錯（authDomain / apiKey）。'};m.textContent=(M[c]||'登入沒有成功，請再試一次。')+`（錯誤代碼：${c}）`;console.error(e);}
  b.disabled=false;}
 function setUserChip(){const c=$('#who');if(!c)return;c.textContent='';if(!user)return;
  if(user.photoURL&&/^https:\/\//.test(user.photoURL)){const i=new Image();i.src=user.photoURL;i.alt='';i.referrerPolicy='no-referrer';c.append(i);}
