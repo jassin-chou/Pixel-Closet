@@ -68,13 +68,14 @@ function importMaterials(){
 }
 
 /* ---------- photo → pixel sprite ---------- */
+const dimW=i=>i.naturalWidth||i.width,dimH=i=>i.naturalHeight||i.height;
 function cv(w,h){const c=document.createElement('canvas');c.width=w;c.height=h;return c;}
 function loadImg(src){return new Promise((res,rej)=>{const i=new Image();i.onload=()=>res(i);i.onerror=rej;i.src=src;});}
-function photoData(img){let m=640,q=.8,u;do{const s=Math.min(1,m/Math.max(img.naturalWidth,img.naturalHeight)),c=cv(Math.round(img.naturalWidth*s),Math.round(img.naturalHeight*s));c.getContext('2d').drawImage(img,0,0,c.width,c.height);u=c.toDataURL('image/jpeg',q);m=Math.round(m*.8);q=Math.max(.5,q-.08);}while(u.length>230000&&m>200);return u;}
-function aiBlob(img){const s=Math.min(1,1024/Math.max(img.naturalWidth,img.naturalHeight)),c=cv(Math.round(img.naturalWidth*s),Math.round(img.naturalHeight*s));c.getContext('2d').drawImage(img,0,0,c.width,c.height);return new Promise(r=>c.toBlob(b=>r(b),'image/jpeg',.85));}
+function photoData(img){let m=640,q=.8,u;do{const s=Math.min(1,m/Math.max(dimW(img),dimH(img))),c=cv(Math.round(dimW(img)*s),Math.round(dimH(img)*s));c.getContext('2d').drawImage(img,0,0,c.width,c.height);u=c.toDataURL('image/jpeg',q);m=Math.round(m*.8);q=Math.max(.5,q-.08);}while(u.length>230000&&m>200);return u;}
+function aiBlob(img,max=1024){const s=Math.min(1,max/Math.max(dimW(img),dimH(img))),c=cv(Math.round(dimW(img)*s),Math.round(dimH(img)*s));c.getContext('2d').drawImage(img,0,0,c.width,c.height);return new Promise(r=>c.toBlob(b=>r(b),'image/jpeg',.85));}
 const cl=v=>v<0?0:v>255?255:v;
 function pixelize(img,o){
- const iw=img.naturalWidth,ih=img.naturalHeight;let sx=0,sy=0,sw=iw,sh=ih;
+ const iw=dimW(img),ih=dimH(img);let sx=0,sy=0,sw=iw,sh=ih;
  if(o.crop){const [a,b,c2,d]=o.crop,m=.04;sx=Math.max(0,(a-m)*iw);sy=Math.max(0,(b-m)*ih);sw=Math.min(iw,(c2+m)*iw)-sx;sh=Math.min(ih,(d+m)*ih)-sy;if(sw<20||sh<20){sx=0;sy=0;sw=iw;sh=ih;}}
  let w0=sw,h0=sh,s0=Math.min(1,1024/Math.max(w0,h0));let c=cv(Math.round(w0*s0),Math.round(h0*s0));c.getContext('2d').drawImage(img,sx,sy,sw,sh,0,0,c.width,c.height);
  const g=o.grid,W=Math.max(4,Math.round(c.width*g/Math.max(c.width,c.height))),H=Math.max(4,Math.round(c.height*g/Math.max(c.width,c.height)));
@@ -114,14 +115,14 @@ function aiMsg(e){const c=e&&e.code;
  if(c==='rate_limited')return 'AI 今天的免費額度用完或太忙了，先自己選類型，晚點再試';
  return 'AI 這次沒成功，可以自己選類型和取名';}
 function blobB64(blob){return new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(String(r.result).split(',')[1]||'');r.onerror=rej;r.readAsDataURL(blob);});}
-async function callAI(blob,cat,signal){
+async function postAI(path,payload,signal){
  const token=await idToken();if(!token)throw {code:'not_signed_in'};
- const image=await blobB64(blob);
- let r;try{r=await fetch('/api/classify',{method:'POST',signal,headers:{'content-type':'application/json',authorization:'Bearer '+token},body:JSON.stringify({image,mime:blob.type||'image/jpeg',cat:cat||null})});}
+ let r;try{r=await fetch(path,{method:'POST',signal,headers:{'content-type':'application/json',authorization:'Bearer '+token},body:JSON.stringify(payload)});}
  catch(e){if(e&&e.name==='AbortError')throw {code:'cancelled'};throw {code:'network'};}
- if(r.status===503)throw {code:'ai_off'};if(r.status===401)throw {code:'not_signed_in'};if(r.status===429)throw {code:'rate_limited'};if(!r.ok)throw {code:'upstream_error'};
- return await r.json();
-}
+ if(r.status===503)throw {code:path==='/api/render'?'render_off':'ai_off'};if(r.status===401)throw {code:'not_signed_in'};if(r.status===429)throw {code:'rate_limited'};if(r.status===422)throw {code:'refused'};if(!r.ok)throw {code:'upstream_error'};
+ return await r.json();}
+async function detectAI(blob,cat,signal){const j=await postAI('/api/detect',{image:await blobB64(blob),mime:blob.type||'image/jpeg',cat:cat||null},signal);return Array.isArray(j.items)?j.items:[];}
+async function renderAI(src,cat,name,signal){const blob=await aiBlob(src,512);return postAI('/api/render',{image:await blobB64(blob),cat,name},signal);}
 
 /* ---------- closet ---------- */
 function wearStats(M){const st={};for(const [mk,mv] of Object.entries(M))for(const [dd,v] of Object.entries(mv.days||{}))for(const id of v.ids||[]){const d=mk+'-'+dd,s=st[id]||(st[id]={n:0,last:''});s.n++;if(d>s.last)s.last=d;}return st;}
@@ -215,55 +216,73 @@ function closeSheet(force){
  if(A){A.pend.forEach(p=>{p.dead=true;try{p.ctl.abort();}catch(e){}URL.revokeObjectURL(p.url);});A=null;}
  D=null;$('#ov').hidden=true;$('#sheet').innerHTML='';document.body.style.overflow='';}
 
-/* ---------- add clothes ---------- */
-let prepChain=Promise.resolve();const aiChains=[Promise.resolve(),Promise.resolve()];let aiN=0;
+/* ---------- add clothes: find every item in the photo, AI redraws each as a sprite ---------- */
+let prepChain=Promise.resolve();const aiChains=[Promise.resolve(),Promise.resolve()];let aiN=0,canRender=true;
+const newId=()=>'c'+Date.now().toString(36)+Math.random().toString(36).slice(2,7);
 function openAdd(){
  A={mode:ai?'auto':'manual',cat:'tee',pend:[],warned:false};
  showSheet(`<div class="sh-h"><h2>新增衣服</h2><button class="x" data-close aria-label="關閉">×</button></div>
- <div class="modes"><button class="mode" data-mode="auto"${ai?'':' disabled'}><b>拍照自動辨識</b><span>AI 判斷類型、幫你取名，並框出衣服再轉成像素圖</span></button>
- <button class="mode" data-mode="manual"><b>我自己選類型</b><span>先選好是哪種衣物，再放照片</span></button></div>
- ${ai?'':'<p class="note banner">AI 辨識現在不能用。照片一樣會轉成像素圖，類型和名字自己填。</p>'}
+ <div class="modes"><button class="mode" data-mode="auto"${ai?'':' disabled'}><b>拍照自動辨識</b><span>AI 找出照片裡的每一件衣服和配件，逐件重畫成像素素材</span></button>
+ <button class="mode" data-mode="manual"><b>我自己選類型</b><span>先選好是哪種衣物，AI 只找那一件</span></button></div>
+ ${ai?'':'<p class="note banner">AI 現在不能用。照片一樣會直接轉成像素圖，類型和名字自己填。</p>'}
  <div id="catPick" class="chips wrap" hidden></div>
- <label class="drop" id="drop"><input id="file" type="file" accept="image/*" multiple aria-label="選擇衣服照片"><b>拍照或選照片</b><span>衣服平放或掛在素色背景前效果最好；可以一次選很多張</span></label>
+ <label class="drop" id="drop"><input id="file" type="file" accept="image/*" multiple aria-label="選擇衣服照片"><b>拍照或選照片</b><span>穿在身上、掛著、平放都可以；一張照片裡有好幾件也會分開找出來</span></label>
  <div id="pend" class="pend"></div>
  <div class="sh-f"><span id="addMsg" class="note"></span><button class="btn" data-close>完成</button><button class="btn pri" id="saveAll" disabled>全部存入衣櫥</button></div>`);
  updModes();}
 function updModes(){document.querySelectorAll('.mode').forEach(b=>b.classList.toggle('on',b.dataset.mode===A.mode));const cp=$('#catPick');cp.hidden=A.mode!=='manual';
  cp.innerHTML=A.mode==='manual'?CATS.map(c=>`<button class="chip${A.cat===c[0]?' on':''}" data-c="${c[0]}">${c[1]}</button>`).join(''):'';}
-const sliders=(o,pre)=>`<label class="sl">像素大小<input type="range" min="40" max="120" step="8" value="${o.grid}" data-${pre}="grid"><span>${o.grid}</span></label><label class="sl">去背強度<input type="range" min="0" max="60" step="2" value="${o.tol}" data-${pre}="tol"><span>${o.tol}</span></label><label class="sl">顏色數量<input type="range" min="6" max="24" step="1" value="${o.colors}" data-${pre}="colors"><span>${o.colors}</span></label>`;
-function rowHTML(p){return `<div class="prow" id="r${p.pid}"><div class="pimg"><img src="${p.url}" alt="原始照片"><span>原圖</span></div>
- <div class="pwell"><div class="spin"></div><img class="px" alt="像素圖預覽" hidden></div>
- <div class="pf"><input class="in-f" data-k="name" maxlength="24" placeholder="幫它取個名字" aria-label="名稱">
+const sliders=(o,pre)=>`<label class="sl">像素大小<input type="range" min="40" max="128" step="8" value="${o.grid}" data-${pre}="grid"><span>${o.grid}</span></label><label class="sl">去背強度<input type="range" min="0" max="60" step="2" value="${o.tol}" data-${pre}="tol"><span>${o.tol}</span></label><label class="sl">顏色數量<input type="range" min="6" max="32" step="1" value="${o.colors}" data-${pre}="colors"><span>${o.colors}</span></label>`;
+const curO=p=>p.mode==='gen'?p.og:p.o;
+function rowHTML(p){return `<div class="prow" id="r${p.pid}"><div class="pimg"><img src="${p.thumb}" alt="照片裡的這一件"><span>照片</span></div>
+ <div class="pwell"><div class="spin"></div><img class="px" alt="像素素材預覽" hidden></div>
+ <div class="pf"><div class="seg"><button data-m="gen" disabled>AI 重畫</button><button data-m="pix">直接像素化</button></div>
+ <input class="in-f" data-k="name" maxlength="24" placeholder="幫它取個名字" aria-label="名稱">
  <select class="in-f" data-k="cat" aria-label="類型">${catOpts(p.cat)}</select>
- ${sliders(p.o,'po')}<label class="sl" data-cropl hidden><input type="checkbox" data-k="crop" checked>只框衣服（AI 找到的範圍）<span></span></label>
+ <details class="tune"><summary>微調像素圖</summary><div class="sls">${sliders(curO(p),'po')}</div></details>
  <p class="st"></p><button class="btn sm pri" data-save disabled>存入衣櫥</button></div></div>`;}
 function upd(p){const r=document.getElementById('r'+p.pid);if(!r)return;const im=r.querySelector('.pwell img');
- if(p.pix){im.src=p.pix;im.hidden=false;}r.querySelector('.spin').hidden=!!p.pix||!!p.err;
+ if(p.pix){im.src=p.pix;im.hidden=false;}r.querySelector('.spin').hidden=!!p.pix&&!p.busy;
+ r.querySelectorAll('[data-m]').forEach(b=>{b.classList.toggle('on',b.dataset.m===p.mode);b.disabled=b.dataset.m==='gen'?!p.gen:false;});
  const ni=r.querySelector('[data-k=name]'),cs=r.querySelector('[data-k=cat]');if(document.activeElement!==ni)ni.value=p.name||'';if(document.activeElement!==cs)cs.value=p.cat;
- r.querySelector('[data-cropl]').hidden=!p.box;r.querySelector('.st').textContent=p.st||'';
- const b=r.querySelector('[data-save]');b.disabled=!p.pix||p.busy||p.saved;b.textContent=p.saved?'已存入 ✓':p.busy?'等 AI 看完…':'存入衣櫥';
+ r.querySelector('.st').textContent=p.st||'';
+ const b=r.querySelector('[data-save]');b.disabled=!p.pix||p.busy||p.saved;b.textContent=p.saved?'已存入 ✓':p.busy?'AI 畫圖中…':'存入衣櫥';
  const sa=$('#saveAll');if(sa&&A)sa.disabled=!A.pend.some(q=>q.pix&&!q.busy&&!q.saved);}
-function repix(p){if(!p.img)return;p.pix=pixelize(p.img,Object.assign({},p.o,{crop:p.useBox&&p.box?p.box:null}));upd(p);}
+function paintSliders(p){const r=document.getElementById('r'+p.pid);if(r)r.querySelector('.sls').innerHTML=sliders(curO(p),'po');}
+function repix(p){const src=p.mode==='gen'?p.gen:p.src;if(!src)return;p.pix=pixelize(src,curO(p));upd(p);}
+function jobRow(id,msg){$('#pend').insertAdjacentHTML('beforeend',`<div class="prow job" id="${id}"><div class="spin"></div><p class="st">${esc(msg)}</p></div>`);}
 function addFiles(files){
  const fs=[...files].filter(f=>/^image\//.test(f.type)||/\.(heic|heif|jpe?g|png|webp)$/i.test(f.name));if(!fs.length)return toast('請選擇照片檔');
- for(const f of fs){const p={pid:'c'+Date.now().toString(36)+Math.random().toString(36).slice(2,7),file:f,url:URL.createObjectURL(f),name:'',cat:A.mode==='manual'?A.cat:'tee',locked:A.mode==='manual',nameEdited:false,o:{grid:72,tol:26,colors:14},useBox:true,st:'處理照片中…',ctl:new AbortController()};
-  A.pend.push(p);$('#pend').insertAdjacentHTML('beforeend',rowHTML(p));upd(p);prepChain=prepChain.then(()=>prep(p));}
+ for(const f of fs){const jid='j'+newId();jobRow(jid,'讀取照片中…');prepChain=prepChain.then(()=>ingest(f,jid));}
  A.warned=false;$('#addMsg').textContent='';}
-async function prep(p){if(p.dead)return;await new Promise(r=>setTimeout(r,30));
- try{const img=await loadImg(p.url);p.img=img;p.photo=photoData(img);p.blob=(await aiBlob(img))||p.file;repix(p);
-  p.st=ai?'像素圖完成，AI 正在看這是什麼…':'像素圖完成，可以拉下面的滑桿微調';if(ai)p.busy=true;upd(p);
-  if(ai){const k=aiN++%2;aiChains[k]=aiChains[k].then(()=>runAI(p));}
- }catch(e){p.err=true;p.st='這張照片讀不到，換一張試試（iPhone 可改用 JPG）';upd(p);}}
-async function runAI(p){if(p.dead)return;if(!ai){p.busy=false;p.st='像素圖完成';return upd(p);}
- try{const r=await callAI(p.blob,p.locked?p.cat:null,p.ctl.signal);
-  if(r.cat==='none')p.st='AI 覺得這張不像衣物，可以自己選類型';
-  else{if(!p.locked&&r.cat)p.cat=r.cat;if(!p.nameEdited&&r.name)p.name=r.name;if(r.box){p.box=r.box;repix(p);}
-   p.st=p.locked?'AI 已幫你取名並框出衣服':`AI 判斷：${catName(p.cat)}${r.conf?`（把握度 ${Math.round(r.conf*100)}%）`:''}，不對可以直接改`;}
- }catch(e){if(e&&e.code==='cancelled')return;p.st=aiMsg(e);}
+function cropOf(img,box){const W=dimW(img),H=dimH(img);let x=0,y=0,w=W,h=H;
+ if(box){const m=.05;x=Math.max(0,(box[0]-m)*W);y=Math.max(0,(box[1]-m)*H);w=Math.min(W,(box[2]+m)*W)-x;h=Math.min(H,(box[3]+m)*H)-y;if(w<24||h<24){x=0;y=0;w=W;h=H;}}
+ const s=Math.min(1,1024/Math.max(w,h)),c=cv(Math.max(1,Math.round(w*s)),Math.max(1,Math.round(h*s)));const g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);g.drawImage(img,x,y,w,h,0,0,c.width,c.height);return c;}
+async function ingest(f,jid){if(!A)return;const job=()=>document.getElementById(jid);const say=t=>{const j=job();if(j)j.querySelector('.st').textContent=t;};
+ const url=URL.createObjectURL(f);let img;try{img=await loadImg(url);}catch(e){say('這張照片讀不到，換一張試試（iPhone 可改用 JPG）');job()?.querySelector('.spin')?.remove();URL.revokeObjectURL(url);return;}
+ let dets=[],note='';const lockCat=A.mode==='manual'?A.cat:null;
+ if(ai){say('AI 正在找照片裡的衣服…');try{const blob=await aiBlob(img);dets=await detectAI(blob,lockCat);if(!dets.length)note='AI 在這張照片裡沒找到衣服，先整張轉成像素圖';}catch(e){if(e&&e.code==='cancelled')return;note=aiMsg(e);}}
+ if(!A){URL.revokeObjectURL(url);return;}
+ if(!dets.length)dets=[{cat:lockCat||'tee',name:'',box:null}];
+ job()?.remove();URL.revokeObjectURL(url);
+ for(const d of dets){const src=cropOf(img,d.box);
+  const p={pid:newId(),src,thumb:src.toDataURL('image/jpeg',.8),name:d.name||'',cat:d.cat,locked:!!lockCat,nameEdited:false,mode:'pix',o:{grid:72,tol:26,colors:14},og:{grid:96,tol:16,colors:28},st:note,ctl:new AbortController()};
+  A.pend.push(p);$('#pend').insertAdjacentHTML('beforeend',rowHTML(p));repix(p);
+  if(ai&&canRender){p.busy=true;p.st='AI 正在把它重畫成完整的像素素材…（約 10–30 秒）';upd(p);const k=aiN++%2;aiChains[k]=aiChains[k].then(()=>runRender(p));}
+  else{if(!p.st)p.st=d.box?`AI 判斷：${catName(p.cat)}，可以直接存，或拉滑桿微調`:'已轉成像素圖，可以拉滑桿微調';upd(p);}}
+ if(dets.length>1)toast(`這張照片找到 ${dets.length} 件`);}
+async function runRender(p){if(p.dead)return;if(!canRender||!ai){p.busy=false;upd(p);return;}
+ try{const r=await renderAI(p.src,p.cat,p.name,p.ctl.signal);const g=await loadImg(`data:${r.mime};base64,${r.image}`);
+  if(p.dead)return;p.gen=g;p.mode='gen';paintSliders(p);repix(p);p.st='AI 重畫完成；覺得不像可以切到「直接像素化」比較';}
+ catch(e){if(e&&e.code==='cancelled')return;
+  if(e&&e.code==='render_off'){canRender=false;p.st='AI 重畫還沒設定好（缺少 Cloudflare 金鑰），先用直接像素化';}
+  else if(e&&e.code==='rate_limited')p.st='今天的免費重畫額度用完了，先用直接像素化，明天再試';
+  else if(e&&e.code==='refused')p.st='AI 沒辦法重畫這張，先用直接像素化';
+  else p.st='AI 重畫這次沒成功，先用直接像素化';}
  p.busy=false;upd(p);}
 function savePend(p){if(!p||!p.pix||p.saved||p.busy)return;
- const it={id:p.pid,name:(p.name||'').trim().slice(0,24)||('我的'+catName(p.cat)),cat:p.cat,pix:p.pix,o:p.o,box:p.useBox?p.box||null:null,created:Date.now()};
- putPhoto(p.pid,p.photo);putItem(it);p.saved=true;upd(p);toast(`「${it.name}」收進衣櫥了`);}
+ const it={id:p.pid,name:(p.name||'').trim().slice(0,24)||('我的'+catName(p.cat)),cat:p.cat,pix:p.pix,o:Object.assign({},curO(p)),box:null,ai:p.mode==='gen',created:Date.now()};
+ putPhoto(p.pid,photoData(p.mode==='gen'?p.gen:p.src));putItem(it);p.saved=true;upd(p);toast(`「${it.name}」收進衣櫥了`);}
 const pp=el=>{const r=el.closest('.prow');return A&&r?A.pend.find(p=>'r'+p.pid===r.id):null;};
 
 /* ---------- item detail ---------- */
@@ -310,6 +329,7 @@ document.addEventListener('click',e=>{
  if(A){
   if(el=q('.mode[data-mode]')){A.mode=el.dataset.mode;return updModes();}
   if(el=q('#catPick .chip')){A.cat=el.dataset.c;return updModes();}
+  if(el=q('.prow [data-m]')){const p=pp(el);if(p&&!el.disabled){p.mode=el.dataset.m;paintSliders(p);repix(p);}return;}
   if(el=q('.prow [data-save]'))return savePend(pp(el));
   if(q('#saveAll'))return A.pend.slice().forEach(savePend);
  }
@@ -326,12 +346,11 @@ document.addEventListener('input',e=>{const t=e.target;
  if(t.id==='accC'){S.acc=t.value;return saveS();}
  if(t.dataset&&t.dataset.k==='name'){const p=pp(t);if(p){p.name=t.value;p.nameEdited=true;}return;}
  if(t.dataset&&(t.dataset.po||t.dataset.do)){t.nextElementSibling.textContent=t.value;clearTimeout(slT);
-  if(t.dataset.po){const p=pp(t);if(p){p.o[t.dataset.po]=+t.value;slT=setTimeout(()=>repix(p),120);}}
+  if(t.dataset.po){const p=pp(t);if(p){curO(p)[t.dataset.po]=+t.value;slT=setTimeout(()=>repix(p),120);}}
   else if(D){D.o[t.dataset.do]=+t.value;slT=setTimeout(dRedo,120);}}});
 document.addEventListener('change',e=>{const t=e.target;
  if(t.id==='file'){addFiles(t.files);t.value='';return;}
  if(t.dataset&&t.dataset.k==='cat'){const p=pp(t);if(p){p.cat=t.value;p.locked=true;}return;}
- if(t.dataset&&t.dataset.k==='crop'){const p=pp(t);if(p){p.useBox=t.checked;repix(p);}return;}
  if(D&&!D.demo&&(t.id==='dName'||t.id==='dCat')){const it=detItem();if(!it)return;
   if(t.id==='dName'){const nm=t.value.trim().slice(0,24);if(!nm||nm===it.name){t.value=it.name;return;}putItem(Object.assign({},it,{name:nm}));$('#dTitle').textContent=nm;$('#dMsg').textContent='已改名';}
   else{putItem(Object.assign({},it,{cat:t.value}));$('#dMsg').textContent=`已改成「${catName(t.value)}」`;}}});
@@ -349,7 +368,7 @@ function setUserChip(){const c=$('#who');if(!c)return;c.textContent='';if(!user)
  if(user.photoURL&&/^https:\/\//.test(user.photoURL)){const i=new Image();i.src=user.photoURL;i.alt='';i.referrerPolicy='no-referrer';c.append(i);}
  const n=document.createElement('span');n.textContent=user.displayName||user.email||'';c.append(n);}
 function boot(){
- if(!hasFirebase){showApp(true);ai=false;loadLocal();return;}
+ if(!hasFirebase){showApp(true);ai=!!import.meta.env.VITE_TEST_AI;loadLocal();return;}
  showApp(false);
  watchAuth(u=>{
   if(u){if(user&&user.uid===u.uid)return;stopDb();user=u;ai=true;setUserChip();showApp(true);render();startDb(u.uid);}

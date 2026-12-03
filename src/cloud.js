@@ -87,5 +87,6 @@ export async function login() {
 export const logout = () => (auth ? signOut(auth) : Promise.resolve());
 
 export async function idToken() {
-  return auth && auth.currentUser ? auth.currentUser.getIdToken() : null;
+  if (!auth) return import.meta.env.VITE_TEST_AI ? 'test-token' : null; // only for automated UI tests
+  return auth.currentUser ? auth.currentUser.getIdToken() : null;
 }

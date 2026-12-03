@@ -161,3 +161,9 @@ textarea.in-f{resize:vertical;min-height:58px}
 .acct div{flex:1;min-width:0}
 .acct small{display:block;color:var(--muted);overflow:hidden;text-overflow:ellipsis}
 @media (max-width:600px){.who span{display:none}}
+
+/* ---------- add flow: finding items + AI redraw ---------- */
+.prow.job{display:flex;align-items:center;gap:12px}
+.prow.job .st{margin:0}
+.tune summary{cursor:pointer;font-size:.875rem;color:var(--muted);min-height:32px;display:flex;align-items:center}
+.sls{display:grid;gap:6px;margin-top:6px}

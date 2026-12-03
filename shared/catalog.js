@@ -95,3 +95,63 @@ export const MATERIALS = [
   ['a28', '藍白格紋領帶', 'tie'], ['a29', '金框多邊形細框眼鏡', 'glasses'], ['a30', '黑色可調式斜背包', 'bag'],
   ['a31', '黑色帆布托特包', 'bag'],
 ];
+
+/* ---------- finding every item in one photo ---------- */
+
+/** English words for the redraw prompt. */
+export const CAT_EN = {
+  tee: 'top / T-shirt', shirt: 'button-up shirt', vest: 'sleeveless vest', sweater: 'sweater / sweatshirt',
+  jacket: 'jacket', set: 'outfit set', dress: 'dress', pants: 'pair of trousers', shorts: 'pair of shorts',
+  skirt: 'skirt', shoes: 'pair of shoes', socks: 'pair of socks', bag: 'bag', hat: 'hat', glasses: 'pair of glasses',
+  tie: 'necktie', acc: 'accessory',
+};
+
+export function buildDetectPrompt(cat) {
+  const list = CATS.filter((c) => c[0] !== 'set').map((c) => `${c[0]} = ${c[1]}：${c[2]}`).join('\n');
+  const only = cat && CAT_KEYS.has(cat) && cat !== 'set'
+    ? `The owner is adding a ${cat} (${catName(cat)}). Return only the most prominent item of that category, using that category.`
+    : 'Find EVERY distinct clothing item and accessory in the photo (worn by a person, hanging, folded or laid flat), up to 6, most prominent first. List each garment separately: a top and a skirt are two items. A pair of shoes or socks is one item.';
+  return `You are the eyes of a pixel-art wardrobe app. ${only}
+Ignore people, faces, skin, furniture and background.
+Categories (key = label: what belongs):
+${list}
+Reply with only this JSON:
+{"items":[{"category":"<key>","confidence":<0..1>,"name":"<Traditional Chinese, 4-14 characters, colour + material/pattern + style, like 咖色白邊麻花針織背心 or 水洗灰藍色寬版牛仔褲>","box":[x0,y0,x1,y1]}]}
+box = bounding box of that item as fractions of image width and height (0..1), including parts that are partly hidden.
+If there is no clothing item, reply {"items":[]}.`;
+}
+
+/** Clean the detector's reply into at most 6 items of {cat, conf, name, box}. */
+export function normalizeItems(r, lockedCat) {
+  const raw = r && Array.isArray(r.items) ? r.items : Array.isArray(r) ? r : [];
+  const out = [];
+  for (const it of raw) {
+    const n = normalizeResult(it, lockedCat && lockedCat !== 'set' ? lockedCat : null);
+    if (!n.cat || n.cat === 'none') continue;
+    out.push(n);
+    if (out.length >= 6) break;
+  }
+  return out;
+}
+
+/** The redraw instruction for the image model. Image 1 = the photo crop, images 2-3 = style examples. */
+export function buildRenderPrompt(cat, name) {
+  const what = CAT_EN[cat] || 'clothing item';
+  const desc = typeof name === 'string' && name ? ` (${name.replace(/[^\p{L}\p{N} +＋\-]/gu, '').slice(0, 24)})` : '';
+  return `Image 1 is a photo that contains a ${what}${desc}. Images 2 and 3 show the exact art style to use.
+Redraw ONLY that ${what} from image 1 as one complete pixel-art game inventory item sprite, in exactly the same style as images 2 and 3:
+front view, laid flat and symmetrical, the whole item visible and complete (rebuild any part that is hidden, folded, worn on a body or cut off by the photo),
+keep its real colours, pattern, print, buttons, pockets and other details, chunky visible pixels, a dark 1-2 pixel outline, simple cel shading,
+centred with empty space around it, plain pure white background. No person, no mannequin, no hanger, no text, no shadow, no other objects.`;
+}
+
+/** Which of the shipped sprites to show the image model as style examples for a category. */
+const REF_BY_CAT = {
+  tee: ['a11', 'a03'], shirt: ['a09', 'a07'], vest: ['a00', 'a04'], sweater: ['a12', 'a00'], jacket: ['a10', 'a08'],
+  set: ['a20', 'a18'], dress: ['a18', 'a13'], pants: ['a14', 'a16'], shorts: ['a15', 'a16'], skirt: ['a13', 'a17'],
+  shoes: ['a25', 'a24'], socks: ['a27', 'a26'], bag: ['a30', 'a24'], hat: ['a22', 'a23'], glasses: ['a29', 'a28'],
+  tie: ['a28', 'a19'], acc: ['a29', 'a23'],
+};
+export function refsFor(cat) {
+  return REF_BY_CAT[cat] || ['a11', 'a14'];
+}
